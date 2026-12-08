@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>智能家居 · 实时监控</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Microsoft YaHei", sans-serif;
+    background: #0f172a; color: #e2e8f0;
+    min-height: 100vh; padding: 16px;
+  }
+  h1 { font-size: 20px; margin-bottom: 12px; color: #38bdf8; }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 260px 1fr 220px;
+    gap: 16px;
+    max-width: 1600px; margin: 0 auto;
+  }
+
+  /* 左：拓扑 */
+  .panel {
+    background: #1e293b; border-radius: 10px; padding: 14px;
+    border: 1px solid #334155;
+  }
+  .panel h2 { font-size: 14px; color: #94a3b8; margin-bottom: 10px; letter-spacing: 1px; }
+  .node-list { list-style: none; }
+  .node {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 0; font-size: 13px;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; }
+  .dot.online  { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+  .dot.offline { background: #64748b; }
+  .node.tag-sensor  { color: #38bdf8; }
+  .node.tag-actuator{ color: #fbbf24; }
+  .tag { font-size: 10px; background: #334155; padding: 1px 6px; border-radius: 8px; margin-left: auto; }
+  .tag.sensor { background: #1e3a5f; color: #60a5fa; }
+  .tag.actuator { background: #3f2d10; color: #fbbf24; }
+  .ws-status { font-size: 12px; margin-top: 10px; display: flex; align-items: center; gap: 6px; }
+  .ws-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; }
+  .ws-dot.ok { background: #22c55e; }
+
+  /* 中：卡片 + 曲线 */
+  .main-col { display: flex; flex-direction: column; gap: 16px; }
+  .cards {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+  }
+  .card {
+    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+    border: 1px solid #334155; border-radius: 10px; padding: 16px;
+  }
+  .card-label { font-size: 12px; color: #94a3b8; letter-spacing: 1px; }
+  .card-value { font-size: 32px; font-weight: 700; margin-top: 6px; }
+  .card-unit { font-size: 14px; color: #94a3b8; margin-left: 4px; }
+  .card.temp .card-value { color: #f97316; }
+  .card.humi .card-value { color: #38bdf8; }
+  .card.lux  .card-value { color: #fbbf24; }
+
+  .chart-box { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 14px; height: 320px; }
+  .alarm-box { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 14px; min-height: 100px; }
+  .alarm-item { background: #450a0a; border: 1px solid #7f1d1d; border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; font-size: 13px; color: #fca5a5; display: flex; justify-content: space-between; align-items: center; }
+  .alarm-item .ts { color: #991b1b; font-size: 11px; }
+
+  /* 右：控制 */
+  .ctrl-col { display: flex; flex-direction: column; gap: 12px; }
+  .ctrl-group {
+    background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 14px;
+  }
+  .ctrl-title { font-size: 14px; color: #94a3b8; margin-bottom: 10px; }
+  .ctrl-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .ctrl-row:last-child { margin-bottom: 0; }
+  .ctrl-btn {
+    padding: 4px 14px; border-radius: 6px; border: 1px solid #334155;
+    background: #334155; color: #e2e8f0; font-size: 12px; cursor: pointer;
+  }
+  .ctrl-btn.active { background: #059669; border-color: #10b981; }
+  .ctrl-btn.send { background: #d97706; border-color: #f59e0b; }
+  .ctrl-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .state-label { font-size: 12px; color: #94a3b8; }
+  .state-label.on  { color: #22c55e; font-weight: 700; }
+  .state-label.off { color: #64748b; }
+
+  .top-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    max-width: 1600px; margin: 0 auto 12px;
+  }
+  .top-bar a { color: #38bdf8; text-decoration: none; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <h1>🏠 智能家居 · 客厅 living-01</h1>
+  <div>
+    <a href="smart_history.html">📊 历史数据 →</a>
+  </div>
+</div>
+
+<div class="layout">
+
+  <!-- 左：拓扑 -->
+  <div class="panel">
+    <h2>房间拓扑</h2>
+    <ul class="node-list" id="topo-list">
+      <li class="node tag-sensor" data-key="env">
+        <span class="dot offline" id="dot-env"></span>
+        <span>环境传感器</span>
+        <span class="tag sensor">sensor</span>
+      </li>
+      <li class="node tag-actuator" data-key="light">
+        <span class="dot offline" id="dot-light"></span>
+        <span>LED 灯</span>
+        <span class="tag actuator">actuator</span>
+      </li>
+      <li class="node tag-actuator" data-key="fan">
+        <span class="dot offline" id="dot-fan"></span>
+        <span>风扇</span>
+        <span class="tag actuator">actuator</span>
+      </li>
+      <li class="node tag-actuator" data-key="humidifier">
+        <span class="dot offline" id="dot-humidifier"></span>
+        <span>加湿器</span>
+        <span class="tag actuator">actuator</span>
+      </li>
+    </ul>
+    <div class="ws-status">
+      <span class="ws-dot" id="ws-dot"></span>
+      <span id="ws-text">WebSocket 未连接</span>
+    </div>
+  </div>
+
+  <!-- 中：卡片 + 曲线 + 告警 -->
+  <div class="main-col">
+    <div class="cards">
+      <div class="card temp">
+        <div class="card-label">温度</div>
+        <div><span class="card-value" id="val-temp">—</span><span class="card-unit">℃</span></div>
+      </div>
+      <div class="card humi">
+        <div class="card-label">湿度</div>
+        <div><span class="card-value" id="val-humi">—</span><span class="card-unit">%</span></div>
+      </div>
+      <div class="card lux">
+        <div class="card-label">光照</div>
+        <div><span class="card-value" id="val-lux">—</span><span class="card-unit">lx</span></div>
+      </div>
+    </div>
+
+    <div class="chart-box" id="real-chart"></div>
+
+    <div class="alarm-box">
+      <h2 style="color:#94a3b8;font-size:13px;margin-bottom:10px;">⚠️ 告警</h2>
+      <div id="alarm-list" style="font-size:12px;color:#64748b;">暂无告警</div>
+    </div>
+  </div>
+
+  <!-- 右：控制 -->
+  <div class="ctrl-col">
+    <div class="ctrl-group">
+      <div class="ctrl-title">执行器控制</div>
+
+      <div class="ctrl-row">
+        <span>💡 LED 灯</span>
+        <span>
+          <button class="ctrl-btn" data-device="light" data-action="on">开</button>
+          <button class="ctrl-btn" data-device="light" data-action="off">关</button>
+        </span>
+      </div>
+      <div class="ctrl-row">
+        <span>🌀 风扇</span>
+        <span>
+          <button class="ctrl-btn" data-device="fan" data-action="on">开</button>
+          <button class="ctrl-btn" data-device="fan" data-action="off">关</button>
+        </span>
+      </div>
+      <div class="ctrl-row">
+        <span>💨 加湿器</span>
+        <span>
+          <button class="ctrl-btn" data-device="humidifier" data-action="on">开</button>
+          <button class="ctrl-btn" data-device="humidifier" data-action="off">关</button>
+        </span>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <div class="ctrl-title">当前状态</div>
+      <div class="ctrl-row"><span>💡 LED 灯</span><span class="state-label off" id="st-light">关</span></div>
+      <div class="ctrl-row"><span>🌀 风扇</span><span class="state-label off" id="st-fan">关</span></div>
+      <div class="ctrl-row"><span>💨 加湿器</span><span class="state-label off" id="st-humidifier">关</span></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ========== 实时曲线 ==========
+const chart = echarts.init(document.getElementById('real-chart'), 'dark');
+const MAX_POINTS = 60;
+const timeAxis = [];
+const tempData = [], humiData = [], luxData = [];
+
+chart.setOption({
+  darkMode: true,
+  title: { text: '实时环境数据 (最近 60 个点)', left: 'center', textStyle: { fontSize: 13, color: '#94a3b8' } },
+  tooltip: { trigger: 'axis' },
+  legend: { data: ['温度', '湿度', '光照'], top: 22, textStyle: { color: '#94a3b8' } },
+  grid: { top: 50, left: 50, right: 50, bottom: 30 },
+  xAxis: { type: 'category', data: timeAxis, axisLabel: { color: '#64748b' } },
+  yAxis: [
+    { type: 'value', name: '℃ / %', min: 0, max: 100, axisLabel: { color: '#64748b' } },
+    { type: 'value', name: 'lux', min: 0, max: 800, axisLabel: { color: '#64748b' } },
+  ],
+  series: [
+    { name: '温度', type: 'line', smooth: true, itemStyle: { color: '#f97316' }, data: tempData },
+    { name: '湿度', type: 'line', smooth: true, itemStyle: { color: '#38bdf8' }, data: humiData },
+    { name: '光照', type: 'line', smooth: true, yAxisIndex: 1, itemStyle: { color: '#fbbf24' }, data: luxData },
+  ],
+});
+window.addEventListener('resize', () => chart.resize());
+
+// ========== WebSocket ==========
+const wsDot = document.getElementById('ws-dot');
+const wsText = document.getElementById('ws-text');
+
+function connectWS() {
+  const ws = new WebSocket('ws://127.0.0.1:3000');
+  ws.onopen = () => { wsDot.classList.add('ok'); wsText.textContent = 'WebSocket 已连接'; };
+  ws.onclose = () => { wsDot.classList.remove('ok'); wsText.textContent = 'WebSocket 重连中…'; setTimeout(connectWS, 2000); };
+  ws.onerror = () => {};
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'env')  handleEnv(msg.data);
+      if (msg.type === 'status') handleStatus(msg.data);
+      if (msg.type === 'ctrl') handleCtrl(msg.data);
+    } catch {}
+  };
+}
+connectWS();
+
+// ========== env 处理 ==========
+const alarmStreakFront = { temp: 0, humi: 0, lux: 0 };
+const alarmThresholds = { temp: { upper: 30 }, humi: { upper: 70 }, lux: { lower: 200 } };
+const alarmFrontier = new Set(); // 已触发过的 key，避免重复告警
+
+function handleEnv(d) {
+  // 更新卡片
+  document.getElementById('val-temp').textContent = d.temp != null ? d.temp.toFixed(1) : '—';
+  document.getElementById('val-humi').textContent = d.humi != null ? d.humi.toFixed(1) : '—';
+  document.getElementById('val-lux').textContent  = d.lux  != null ? d.lux  : '—';
+
+  // 更新拓扑
+  document.getElementById('dot-env').classList.remove('offline');
+  document.getElementById('dot-env').classList.add('online');
+
+  // 追加曲线
+  const t = new Date(d.ts || Date.now());
+  const label = `${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}:${String(t.getSeconds()).padStart(2,'0')}`;
+  timeAxis.push(label);
+  tempData.push(d.temp);
+  humiData.push(d.humi);
+  luxData.push(d.lux);
+  if (timeAxis.length > MAX_POINTS) {
+    timeAxis.shift(); tempData.shift(); humiData.shift(); luxData.shift();
+  }
+  chart.setOption({ xAxis: { data: timeAxis }, series: [{ data: tempData }, { data: humiData }, { data: luxData }] });
+
+  // 前端告警推断（与 server 保持一致）
+  const checks = [
+    { k: 'temp', hit: d.temp > alarmThresholds.temp.upper,  type: '🌡 高温报警',  v: d.temp, th: alarmThresholds.temp.upper },
+    { k: 'humi', hit: d.humi > alarmThresholds.humi.upper,  type: '💧 高湿报警',  v: d.humi, th: alarmThresholds.humi.upper },
+    { k: 'lux',  hit: d.lux  < alarmThresholds.lux.lower,   type: '☀️ 低光报警',  v: d.lux,  th: alarmThresholds.lux.lower },
+  ];
+  for (const c of checks) {
+    if (c.hit) {
+      alarmStreakFront[c.k] = (alarmStreakFront[c.k] || 0) + 1;
+      const key = c.type + '|' + d.ts;
+      if (alarmStreakFront[c.k] === 3 && !alarmFrontier.has(key)) {
+        alarmFrontier.add(key);
+        pushAlarm(`${c.type} value=${c.v.toFixed(1)} threshold=${c.th}`, t);
+      }
+    } else {
+      alarmStreakFront[c.k] = 0;
+    }
+  }
+}
+
+function pushAlarm(text, t) {
+  const list = document.getElementById('alarm-list');
+  const div = document.createElement('div');
+  div.className = 'alarm-item';
+  const ts = `${t.getHours()}:${String(t.getMinutes()).padStart(2,'0')}:${String(t.getSeconds()).padStart(2,'0')}`;
+  div.innerHTML = `<span>${text}</span><span class="ts">${ts}</span>`;
+  list.insertBefore(div, list.firstChild);
+  // 限 10 条
+  while (list.children.length > 10) list.removeChild(list.lastChild);
+  if (list.children.length > 0 && list.firstChild.classList) {}
+}
+
+// ========== status 处理 ==========
+function handleStatus(d) {
+  ['light', 'fan', 'humidifier'].forEach((k) => {
+    const v = d[k];
+    if (v === undefined && d.st) return; // 兼容两种载荷
+    const val = v !== undefined ? v : (d.st && d.st[k]);
+    if (val === undefined) return;
+    // 拓扑点
+    const dot = document.getElementById('dot-' + k);
+    if (dot) {
+      if (d.online !== false) { dot.classList.remove('offline'); dot.classList.add('online'); }
+    }
+    // 状态文字
+    const label = document.getElementById('st-' + k);
+    if (label) {
+      const isOn = val === 1 || val === true;
+      label.textContent = isOn ? '开' : '关';
+      label.classList.toggle('on', isOn);
+      label.classList.toggle('off', !isOn);
+    }
+    // 清除下发中
+    const activeBtn = document.querySelector(`.ctrl-btn[data-device="${k}"].send`);
+    if (activeBtn) {
+      activeBtn.classList.remove('send');
+    }
+  });
+  // 总在线
+  if (d.online === false) {
+    ['env', 'light', 'fan', 'humidifier'].forEach(k => {
+      const dot = document.getElementById('dot-' + k);
+      if (dot) { dot.classList.remove('online'); dot.classList.add('offline'); }
+    });
+  }
+}
+
+// ========== ctrl 处理 ==========
+function handleCtrl(d) {
+  // 仅用于确认
+  const btn = document.querySelector(`.ctrl-btn[data-device="${d.device}"][data-action="${d.action}"]`);
+  if (btn && btn.classList.contains('send')) btn.classList.remove('send');
+}
+
+// ========== 控制按钮 ==========
+const pendingTimers = {};
+
+document.querySelectorAll('.ctrl-btn[data-action]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const device = btn.dataset.device;
+    const action = btn.dataset.action;
+
+    // 1. 置为"下发中"
+    const allBtns = document.querySelectorAll(`.ctrl-btn[data-device="${device}"]`);
+    allBtns.forEach(b => b.disabled = true);
+    btn.classList.add('send');
+    btn.textContent = '下发中…';
+
+    // 2. POST
+    let ok = false;
+    try {
+      const r = await fetch('/api/device/ctrl', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device, action }),
+      });
+      ok = r.ok;
+    } catch {}
+
+    // 3. 3 秒超时回滚
+    pendingTimers[device] = setTimeout(() => {
+      allBtns.forEach(b => { b.disabled = false; b.classList.remove('send'); });
+      // 查当前状态显示
+      const label = document.getElementById('st-' + device);
+      btn.textContent = '下发超时';
+      setTimeout(() => { btn.textContent = action === 'on' ? '开' : '关'; }, 2000);
+    }, 3000);
+
+    // 等 status 回传后清 timer（在 handleStatus 里处理）
+    // 这里简化：收到 ctrl push 或 status 里对应字段改变时即视为成功
+    // 用轮询简化：
+    const checkTimer = setInterval(() => {
+      const label = document.getElementById('st-' + device);
+      const wantOn = action === 'on';
+      const nowOn = label && label.classList.contains('on');
+      if (nowOn === wantOn) {
+        clearTimeout(pendingTimers[device]);
+        clearInterval(checkTimer);
+        allBtns.forEach(b => { b.disabled = false; b.classList.remove('send'); });
+        btn.textContent = action === 'on' ? '开' : '关';
+      }
+    }, 200);
+    setTimeout(() => clearInterval(checkTimer), 3500);
+
+    if (!ok) {
+      btn.textContent = '失败';
+      setTimeout(() => { btn.textContent = action === 'on' ? '开' : '关'; }, 1500);
+    }
+  });
+});
+</script>
+
+</body>
+</html>

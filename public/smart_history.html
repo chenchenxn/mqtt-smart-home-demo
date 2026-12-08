@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>智能家居 · 历史数据</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Microsoft YaHei", sans-serif;
+    background: #0f172a; color: #e2e8f0;
+    min-height: 100vh; padding: 20px;
+  }
+  h1 { font-size: 20px; color: #38bdf8; margin-bottom: 4px; }
+  .sub { font-size: 12px; color: #64748b; margin-bottom: 16px; }
+  .top-bar {
+    max-width: 1400px; margin: 0 auto 12px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .top-bar a { color: #38bdf8; text-decoration: none; font-size: 13px; }
+  .btn {
+    padding: 6px 16px; border-radius: 6px; border: 1px solid #334155;
+    background: #334155; color: #e2e8f0; font-size: 13px; cursor: pointer; margin-right: 8px;
+  }
+  .btn:hover { background: #475569; }
+  .btn.primary { background: #0369a1; border-color: #0284c7; }
+
+  .grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+    max-width: 1400px; margin: 0 auto;
+  }
+  .full { grid-column: 1 / -1; }
+  .panel {
+    background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px;
+  }
+  .panel h2 { font-size: 14px; color: #94a3b8; margin-bottom: 10px; }
+  .chart-box { height: 280px; }
+
+  /* 表格 */
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #334155; }
+  th { color: #94a3b8; font-weight: 600; background: #0f172a; position: sticky; top: 0; }
+  tbody tr:hover { background: #334155; }
+  .scroll { max-height: 360px; overflow: auto; }
+
+  /* 告警 */
+  .alarm-list { display: flex; flex-direction: column; gap: 8px; }
+  .alarm {
+    background: #450a0a; border: 1px solid #7f1d1d; border-radius: 8px;
+    padding: 10px 14px; display: flex; justify-content: space-between; align-items: center;
+    font-size: 13px; color: #fca5a5;
+  }
+  .alarm.acked { background: #1f2937; border-color: #374151; color: #6b7280; }
+  .alarm .left { flex: 1; }
+  .alarm .ts { font-size: 11px; color: #991b1b; margin-top: 2px; }
+  .alarm.acked .ts { color: #4b5563; }
+  .alarm button {
+    padding: 4px 10px; border-radius: 4px; border: 1px solid #dc2626;
+    background: transparent; color: #fca5a5; font-size: 12px; cursor: pointer;
+  }
+  .alarm.acked button { display: none; }
+
+  .loading { text-align: center; color: #64748b; padding: 40px; }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <div>
+    <h1>📊 历史数据分析</h1>
+    <div class="sub">living-01 · 最近 24 小时</div>
+  </div>
+  <div>
+    <a href="smart_index.html">← 返回实时监控</a>
+  </div>
+</div>
+
+<div class="grid">
+
+  <div class="panel full" style="display:flex;gap:8px;align-items:center;">
+    <span style="font-size:13px;color:#94a3b8;">设备：</span>
+    <select id="sel-device" class="btn" style="padding:5px 12px;">
+      <option value="living-01">living-01</option>
+    </select>
+    <span style="font-size:13px;color:#94a3b8;">小时：</span>
+    <select id="sel-hours" class="btn" style="padding:5px 12px;">
+      <option value="6">6</option>
+      <option value="12">12</option>
+      <option value="24" selected>24</option>
+      <option value="72">72</option>
+    </select>
+    <button class="btn primary" id="btn-load">🔄 加载</button>
+    <button class="btn" id="btn-export">📥 导出 CSV</button>
+    <span id="stats" style="margin-left:auto;font-size:12px;color:#94a3b8;"></span>
+  </div>
+
+  <div class="panel">
+    <h2>🌡 0~23 时温度均值分布</h2>
+    <div class="chart-box" id="bar-chart">
+      <div class="loading">加载中…</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>🔥 24 小时温度热力图</h2>
+    <div class="chart-box" id="heat-chart">
+      <div class="loading">加载中…</div>
+    </div>
+  </div>
+
+  <div class="panel full">
+    <h2>📋 原始数据（<span id="tbl-count">0</span> 条）</h2>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th>时间</th><th>seq</th><th>温度</th><th>湿度</th><th>光照</th><th>PIR</th></tr>
+        </thead>
+        <tbody id="tbl-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel full">
+    <h2>⚠️ 告警记录（未确认优先）</h2>
+    <div id="alarm-list" class="alarm-list">
+      <div class="loading">请先加载数据…</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const THRESHOLDS = { temp_high: 30, humi_high: 70, lux_low: 200 };
+const CONTINUE_KEYS = ['temp_high', 'humi_high', 'lux_low'];
+let CONTINUE_BUFFER = { temp_high: 0, humi_high: 0, lux_low: 0 };
+let RAW_DATA = [];
+const ALARMS = [];
+const ACKED = new Set();
+
+function fmtTs(ts) {
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth()+1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fmtTsLong(ts) {
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+// ========== 加载 ==========
+async function load() {
+  const device = document.getElementById('sel-device').value;
+  const hours  = document.getElementById('sel-hours').value;
+  const url = `/api/env/history?device=${encodeURIComponent(device)}&hours=${hours}`;
+  document.getElementById('stats').textContent = '加载中…';
+  try {
+    const r = await fetch(url);
+    RAW_DATA = await r.json();
+    processData(RAW_DATA);
+    renderAll();
+    document.getElementById('stats').textContent = `共 ${RAW_DATA.length} 条`;
+  } catch (e) {
+    document.getElementById('stats').textContent = '加载失败: ' + e.message;
+  }
+}
+
+// ========== 数据处理 ==========
+function processData(data) {
+  ALARMS.length = 0;
+  CONTINUE_BUFFER = { temp_high: 0, humi_high: 0, lux_low: 0 };
+
+  for (const d of data) {
+    const h = new Date(d.ts).getHours();
+    d._hour = h;
+
+    // 告警判断（连续 3 次超阈值）
+    const hit = {
+      temp_high: d.temp > THRESHOLDS.temp_high,
+      humi_high: d.humi > THRESHOLDS.humi_high,
+      lux_low:   d.lux  < THRESHOLDS.lux_low,
+    };
+    for (const k of CONTINUE_KEYS) {
+      if (hit[k]) {
+        CONTINUE_BUFFER[k]++;
+        if (CONTINUE_BUFFER[k] === 3) {
+          ALARMS.push({
+            device: d.device_id, type: k.replace('_', ' '),
+            alarm_type: k, value: k === 'lux_low' ? d.lux : (k === 'temp_high' ? d.temp : d.humi),
+            threshold: THRESHOLDS[k], ts: d.ts, acked: ACKED.has(d.ts + '|' + k),
+          });
+        }
+      } else {
+        CONTINUE_BUFFER[k] = 0;
+      }
+    }
+  }
+
+  // 未确认优先
+  ALARMS.sort((a, b) => {
+    if (a.acked !== b.acked) return a.acked ? 1 : -1;
+    return b.ts - a.ts;
+  });
+}
+
+// ========== 渲染 ==========
+function renderAll() {
+  renderBar();
+  renderHeat();
+  renderTable();
+  renderAlarms();
+}
+
+// 柱状图：0~23 温度均值
+function renderBar() {
+  const container = document.getElementById('bar-chart');
+  const perHour = new Array(24).fill(null).map(() => { let s = 0, c = 0; return { sum: s, count: c }; });
+  for (const d of RAW_DATA) {
+    perHour[d._hour].sum += d.temp;
+    perHour[d._hour].count++;
+  }
+  const categories = [], values = [];
+  for (let h = 0; h < 24; h++) {
+    categories.push(h + '时');
+    values.push(perHour[h].count ? +(perHour[h].sum / perHour[h].count).toFixed(1) : null);
+  }
+  const chart = echarts.init(container, 'dark');
+  chart.setOption({
+    darkMode: true,
+    tooltip: { trigger: 'axis' },
+    grid: { top: 20, left: 50, right: 20, bottom: 40 },
+    xAxis: { type: 'category', data: categories, axisLabel: { color: '#64748b', interval: 1 } },
+    yAxis: { type: 'value', name: '℃', min: 0, max: 40, axisLabel: { color: '#64748b' } },
+    series: [{
+      type: 'bar', data: values,
+      itemStyle: { color: (p) => { const v = p.value || 0; return v > 30 ? '#dc2626' : v > 26 ? '#f59e0b' : '#10b981'; } },
+      barWidth: '60%',
+    }],
+  });
+  window.addEventListener('resize', () => chart.resize());
+}
+
+// 热力图：每小时温度分布（用小时+区间）
+function renderHeat() {
+  const container = document.getElementById('heat-chart');
+  // x: 0~23 小时, y: 温度区间 18-22,22-26,26-30,30+
+  const TEMP_BINS = ['<22', '22-26', '26-30', '>30'];
+  const BIN_EDGES = [22, 26, 30];
+  function bin(v) {
+    if (v < BIN_EDGES[0]) return 0;
+    if (v < BIN_EDGES[1]) return 1;
+    if (v < BIN_EDGES[2]) return 2;
+    return 3;
+  }
+  // 稀疏计数：{hour}{bin} → count
+  const counter = {};
+  for (const d of RAW_DATA) {
+    const h = d._hour, b = bin(d.temp);
+    const k = h + '-' + b;
+    counter[k] = (counter[k] || 0) + 1;
+  }
+  const data = [];
+  let max = 1;
+  for (const k in counter) max = Math.max(max, counter[k]);
+  for (let h = 0; h < 24; h++) {
+    for (let b = 0; b < 4; b++) {
+      const v = counter[h + '-' + b] || 0;
+      data.push([h, b, v]);
+    }
+  }
+  const chart = echarts.init(container, 'dark');
+  chart.setOption({
+    darkMode: true,
+    tooltip: { position: 'top', formatter: (p) => `${p.value[0]}时 · ${TEMP_BINS[p.value[1]]}℃ · ${p.value[2]}次` },
+    grid: { top: 20, left: 60, right: 20, bottom: 40 },
+    xAxis: { type: 'category', data: Array.from({length:24}, (_,i) => i+'时'), axisLabel: { color: '#64748b', interval: 2 }, splitArea: { show: true } },
+    yAxis: { type: 'category', data: TEMP_BINS, axisLabel: { color: '#64748b' }, splitArea: { show: true } },
+    visualMap: { min: 0, max, calculable: true, orient: 'horizontal', left: 'center', bottom: 0, textStyle: { color: '#94a3b8' } },
+    series: [{
+      name: '温度分布', type: 'heatmap', data,
+      label: { show: false },
+      emphasis: { itemStyle: { shadowBlur: 10, shadowColor: 'rgba(0,0,0,0.5)' } },
+    }],
+  });
+  window.addEventListener('resize', () => chart.resize());
+}
+
+function renderTable() {
+  const tbody = document.getElementById('tbl-body');
+  tbody.innerHTML = '';
+  document.getElementById('tbl-count').textContent = RAW_DATA.length;
+  // 限 500 条渲染（全部用于导出）
+  const rows = RAW_DATA.slice().reverse().slice(0, 500);
+  for (const d of rows) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${fmtTs(d.ts)}</td><td>${d.seq}</td><td>${d.temp.toFixed(1)}</td><td>${d.humi.toFixed(1)}</td><td>${d.lux}</td><td>${d.pir}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+function renderAlarms() {
+  const box = document.getElementById('alarm-list');
+  box.innerHTML = '';
+  if (ALARMS.length === 0) {
+    box.innerHTML = '<div class="loading">暂无告警</div>';
+    return;
+  }
+  for (const a of ALARMS) {
+    const div = document.createElement('div');
+    div.className = 'alarm' + (a.acked ? ' acked' : '');
+    div.innerHTML = `
+      <div class="left">
+        <div>🚨 ${a.alarm_type === 'temp_high' ? '温度过高' : a.alarm_type === 'humi_high' ? '湿度过高' : '光照过低'} · 当前 ${a.value.toFixed ? a.value.toFixed(1) : a.value} ${a.alarm_type === 'lux_low' ? 'lx' : '℃'} / 阈值 ${a.threshold}${a.alarm_type === 'lux_low' ? 'lx' : '℃'}</div>
+        <div class="ts">${fmtTsLong(a.ts)}</div>
+      </div>
+      ${a.acked ? '' : '<button>确认</button>'}
+    `;
+    const btn = div.querySelector('button');
+    if (btn) {
+      btn.onclick = () => {
+        ACKED.add(a.ts + '|' + a.alarm_type);
+        a.acked = true;
+        renderAlarms();
+      };
+    }
+    box.appendChild(div);
+  }
+}
+
+// ========== CSV 导出 ==========
+function exportCSV() {
+  const header = '时间,seq,温度,湿度,光照,PIR\n';
+  const lines = RAW_DATA.map(d =>
+    `${new Date(d.ts).toISOString()},${d.seq},${d.temp},${d.humi},${d.lux},${d.pir}`
+  );
+  const csv = '\ufeff' + header + lines.join('\n'); // utf-8 bom 兼容 Excel
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `env_${document.getElementById('sel-device').value}_${Date.now()}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ========== 事件 ==========
+document.getElementById('btn-load').onclick = load;
+document.getElementById('btn-export').onclick = exportCSV;
+
+// 自动加载
+load();
+</script>
+
+</body>
+</html>
